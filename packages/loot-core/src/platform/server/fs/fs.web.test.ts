@@ -73,6 +73,20 @@ describe('web filesystem (sqlite-wasm storage)', () => {
     );
   });
 
+  it('retains a pending bank review across filesystem initialization', async () => {
+    await init({ storage: 'memory-idb' });
+    const path = '/documents/Actual/example/enable-banking-account.json';
+    const review = JSON.stringify({
+      revision: 'test',
+      download: { transactions: [] },
+    });
+    await writeFile(path, review);
+    await init({ storage: 'memory-idb' });
+    expect(await readFile(path)).toBe(review);
+    await removeFile(path);
+    expect(await exists(path)).toBe(false);
+  });
+
   it('routes sqlite files to the sqlite storage', async () => {
     await init({ storage: 'memory-idb' });
     const bytes = await databaseBytes();

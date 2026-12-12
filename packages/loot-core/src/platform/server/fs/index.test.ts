@@ -33,6 +33,27 @@ afterEach(() => {
 });
 
 describe('web filesystem', () => {
+  test('reloads a saved bank review after restarting the legacy filesystem', async () => {
+    const { store } = idb.getStore(await idb.openDatabase(), 'files');
+    await idb.set(store, {
+      filepath: '/documents/Actual/example/metadata.json',
+      contents: '{}',
+    });
+    await sqlite.init();
+    await init();
+    const path = '/documents/Actual/example/enable-banking-account.json';
+    const review = JSON.stringify({
+      revision: 'test',
+      download: { transactions: [] },
+    });
+    await writeFile(path, review);
+    sqlite._getModule().reset_filesystem();
+    await init();
+    expect(await readFile(path)).toBe(review);
+    await removeFile(path);
+    expect(await exists(path)).toBe(false);
+  });
+
   test('refuses to change a database another worker moved', async () => {
     const dir = '/documents/Actual/moved';
     const { store } = idb.getStore(await idb.openDatabase(), 'files');

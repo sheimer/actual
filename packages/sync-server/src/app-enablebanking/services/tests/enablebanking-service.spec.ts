@@ -419,6 +419,25 @@ describe('enableBankingService', () => {
       );
     });
 
+    it('keeps the booked filter on continuation requests', async () => {
+      mockFetchResponse({ transactions: [], continuation_key: 'second' });
+      mockFetchResponse({ transactions: [] });
+      await enableBankingService.getAllTransactions(
+        'uid',
+        '2026-01-01',
+        '2026-03-25',
+        undefined,
+        { bookedOnly: true },
+      );
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+      expect(mockFetch).toHaveBeenLastCalledWith(
+        expect.stringContaining(
+          'transaction_status=BOOK&continuation_key=second',
+        ),
+        expect.anything(),
+      );
+    });
+
     it('does not filter by status by default', async () => {
       mockFetchResponse({ transactions: [] });
 

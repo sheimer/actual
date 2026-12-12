@@ -919,6 +919,25 @@ export function insertTransaction(
   return insertWithSchema('transactions', transaction);
 }
 
+// Another client may have received only the first packet of an accepted
+// import. Fill only columns whose CRDT messages never arrived, preserving
+// intervening edits (including explicit nulls) and the original UUID.
+export async function finishTransactionInsert(transaction: TransactionEntity) {
+  const values = convertForInsert(
+    schema,
+    schemaConfig,
+    'transactions',
+    transaction,
+  );
+  const received = await all<{ column: string }>(
+    "SELECT DISTINCT column FROM messages_crdt WHERE dataset = 'transactions' AND row = ?",
+    [transaction.id],
+  );
+  if (!received.length) return;
+  for (const { column } of received) delete values[column];
+  if (Object.keys(values).length > 1) await update('transactions', values);
+}
+
 export function updateTransaction(transaction) {
   return updateWithSchema('transactions', transaction);
 }

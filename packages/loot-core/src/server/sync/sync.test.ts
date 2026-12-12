@@ -16,9 +16,12 @@ import {
   addSyncListener,
   applyMessages,
   fullSync,
+  fullSyncAfterWrites,
   receiveMessages,
+  resumeFullSync,
   sendMessages,
   setSyncingMode,
+  stopFullSync,
   SYNC_BATCH_MAX_BYTES,
 } from './index';
 
@@ -237,6 +240,89 @@ describe('Sync', () => {
     }
     expect(mockSyncServer.getMessages().length).toBe(8);
     expect(mockSyncServer.getClock().merkle.hash).toBe(getClock().merkle.hash);
+  });
+
+  it('requires a new sync snapshot after an in-flight upload and rejects a stopped budget', async () => {
+    await prefs.loadPrefs();
+    await prefs.savePrefs({ groupId: 'group' });
+    const original = mockSyncServer.handlers['/sync/sync'];
+    const requests = vi.fn(original);
+    mockSyncServer.handlers['/sync/sync'] = requests;
+    try {
+      const first = fullSync();
+      const barrier = fullSyncAfterWrites();
+      await first;
+      await barrier;
+      expect(requests).toHaveBeenCalledTimes(2);
+      await stopFullSync();
+      await expect(fullSyncAfterWrites()).rejects.toThrow('unavailable');
+      expect(requests).toHaveBeenCalledTimes(2);
+    } finally {
+      resumeFullSync();
+      mockSyncServer.handlers['/sync/sync'] = original;
+    }
+  });
+
+  it('fills only missing columns after an interrupted transaction insert', async () => {
+    await applyMessages(
+      ['acct', 'notes'].map((column, index) => ({
+        dataset: 'transactions',
+        row: 'partial',
+        column,
+        value: index ? 'Edited' : 'checking',
+        timestamp: Timestamp.send(),
+      })),
+    );
+    await db.finishTransactionInsert({
+      id: 'partial',
+      account: 'checking',
+      date: '2017-10-02',
+      amount: -1200,
+      notes: 'Original',
+      raw_synced_data: 'synthetic',
+    });
+    expect(await db.select('transactions', 'partial')).toMatchObject({
+      acct: 'checking',
+      amount: -1200,
+      notes: 'Edited',
+      raw_synced_data: 'synthetic',
+    });
+  });
+
+  it('does not acknowledge a receipt after only the first upload packet', async () => {
+    await prefs.loadPrefs();
+    await prefs.savePrefs({
+      groupId: 'group',
+      lastSyncedTimestamp: Timestamp.zero.toString(),
+    });
+    const messages = ['first', 'second', 'receipt'].map(row => ({
+      dataset: 'notes',
+      row,
+      column: 'note',
+      value: row === 'receipt' ? 'accepted' : 'x'.repeat(3 * 1024 * 1024),
+      timestamp: Timestamp.send(),
+    }));
+    await applyMessages(messages);
+    const original = mockSyncServer.handlers['/sync/sync'];
+    let calls = 0;
+    mockSyncServer.handlers['/sync/sync'] = async data => {
+      if (++calls === 2) throw new Error('Interrupted packet');
+      return original(data);
+    };
+    try {
+      expect(await fullSyncAfterWrites()).toHaveProperty('error');
+      expect(mockSyncServer.getMessages().map(m => m.row)).toEqual(['first']);
+    } finally {
+      mockSyncServer.handlers['/sync/sync'] = original;
+    }
+    await stopFullSync();
+    resumeFullSync();
+    expect(await fullSyncAfterWrites()).not.toHaveProperty('error');
+    expect(mockSyncServer.getMessages().map(m => m.row)).toEqual([
+      'first',
+      'second',
+      'receipt',
+    ]);
   });
 
   it('should sync multiple clients', async () => {

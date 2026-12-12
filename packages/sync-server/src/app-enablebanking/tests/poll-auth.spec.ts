@@ -11,6 +11,10 @@ vi.mock('#util/validate-budget-session', () => ({
   ) => next(),
 }));
 
+vi.mock('../import-device', () => ({
+  enableBankingImportDeviceError: () => null,
+}));
+
 vi.mock('../../services/secrets-service', () => ({
   SecretName: {
     enablebanking_applicationId: 'enablebanking_applicationId',

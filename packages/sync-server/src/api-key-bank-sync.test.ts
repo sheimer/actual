@@ -78,6 +78,7 @@ app.use('/simplefin', simplefinApp);
 app.use('/pluggyai', pluggyApp);
 const db = getAccountDb();
 const session = 'valid-token-admin';
+const deviceId = randomUUID();
 const budget = randomUUID();
 const otherBudget = randomUUID();
 let key: string;
@@ -175,6 +176,7 @@ function sync(provider: string, token = key, fileId: string | null = budget) {
   if (fileId !== null) req.set('X-Actual-File-Id', fileId);
   return req.send({
     accountId: 'account',
+    ...(provider === 'enablebanking' ? { deviceId } : {}),
     requisitionId: 'requisition',
     startDate: '2026-01-01',
   });
@@ -228,6 +230,13 @@ it.each(['gocardless', 'akahu', 'enablebanking'])(
     await sync(provider).expect(403);
     const response = await sync(provider, sharedKey, null).expect(200);
     expect(response.body.data.transactions.all).toEqual([]);
+    if (provider === 'enablebanking') {
+      await request(app)
+        .post('/enablebanking/import-device')
+        .set('X-ACTUAL-TOKEN', session)
+        .send({ accountId: 'account', deviceId, claim: true })
+        .expect(200);
+    }
     const ordinary = await sync(provider, session, null).expect(200);
     expect(ordinary.body.data.transactions.all).toEqual([]);
   },
@@ -273,6 +282,47 @@ it.each([
     await request(app).post(path).set('X-ACTUAL-TOKEN', session).expect(204);
   },
 );
+
+it('reserves device selection and all shared import actions for sessions', async () => {
+  const accountId = randomUUID();
+  const groupId = randomUUID();
+  db.mutate('UPDATE files SET group_id = ? WHERE id = ?', [groupId, budget]);
+  const scope = {
+    fileId: budget,
+    groupId,
+    accountId,
+    connectionId: 'test-connection',
+  };
+  const post = (path: string, token: string, body: object) =>
+    request(app)
+      .post('/enablebanking/' + path)
+      .set('X-ACTUAL-TOKEN', token)
+      .set('X-Actual-File-Id', budget)
+      .send(body);
+  for (const token of [key, sharedKey]) {
+    const status = token === key ? 403 : 401;
+    await post('import-device', token, {
+      accountId,
+      deviceId,
+      claim: true,
+    }).expect(status);
+    for (const action of ['read', 'download', 'adopt', 'confirm', 'complete']) {
+      await post('shared-import', token, { ...scope, action }).expect(status);
+    }
+  }
+  const check = await post('import-device', session, {
+    accountId,
+    deviceId,
+  }).expect(200);
+  expect(check.body.data.error_code).toBe(
+    'ENABLE_BANKING_IMPORT_DEVICE_REQUIRED',
+  );
+  const read = await post('shared-import', session, {
+    ...scope,
+    action: 'read',
+  }).expect(200);
+  expect(read.body.data).toBeNull();
+});
 
 it('rejects shared bank sync when no budget remains accessible', async () => {
   db.mutate('UPDATE files SET deleted = 1 WHERE id = ?', [budget]);

@@ -808,7 +808,7 @@ function splitIntoSyncBatches(messages: Message[]): Message[][] {
 
 export function getMessagesSince(since: string): Message[] {
   return db.runQuery(
-    'SELECT timestamp, dataset, row, column, value FROM messages_crdt WHERE timestamp > ?',
+    'SELECT timestamp, dataset, row, column, value FROM messages_crdt WHERE timestamp > ? ORDER BY timestamp',
     [since],
     true,
   );
@@ -883,6 +883,23 @@ export function fullSync(): Promise<FullSyncResult> {
     runningFullSync = null;
   });
   return runningFullSync;
+}
+
+// A sync already in flight may have taken its snapshot before our writes.
+// Wait for it, then require a real round trip. A stopped sync normally
+// returns an empty success so closing a budget does not raise an alert.
+export async function fullSyncAfterWrites(): Promise<FullSyncResult> {
+  const previous = runningFullSync && (await runningFullSync);
+  if (previous && isError(previous)) return previous;
+  if (
+    isFullSyncStopped ||
+    !prefs.getPrefs()?.id ||
+    checkSyncingMode('disabled') ||
+    checkSyncingMode('offline')
+  ) {
+    throw new Error('Budget sync is unavailable.');
+  }
+  return fullSync();
 }
 
 // Stops new syncs, then waits for the running sync and all queued mutators so
