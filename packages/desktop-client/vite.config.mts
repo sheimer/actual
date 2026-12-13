@@ -413,6 +413,8 @@ export default defineConfig(async ({ mode, command }) => {
               navigateFallback: '/index.html',
               maximumFileSizeToCacheInBytes: 10 * 1024 * 1024, // 10MB
               navigateFallbackDenylist: [
+                // Workbox tests pathname + search, including queries without a trailing slash.
+                /^\/custom(?:[/?]|$)/,
                 /^\/account\/.*$/,
                 /^\/admin\/.*$/,
                 /^\/secret\/.*$/,
